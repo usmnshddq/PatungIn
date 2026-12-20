@@ -28,17 +28,22 @@ function getAllowedOrigins(env) {
 function buildCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const allowedOrigins = getAllowedOrigins(env);
+  const isSameOrigin = Boolean(origin) && origin === new URL(request.url).origin;
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Vary": "Origin"
   };
 
-  if (origin && allowedOrigins.includes(origin)) {
+  if (origin && (isSameOrigin || allowedOrigins.includes(origin))) {
     headers["Access-Control-Allow-Origin"] = origin;
   }
 
-  return { headers, origin, isAllowedOrigin: !origin || allowedOrigins.includes(origin) };
+  return {
+    headers,
+    origin,
+    isAllowedOrigin: !origin || isSameOrigin || allowedOrigins.includes(origin)
+  };
 }
 
 function json(data, status, corsHeaders) {

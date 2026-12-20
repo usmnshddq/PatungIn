@@ -1,0 +1,9 @@
+name = "patungin"
+main = "backend/src/index.js"
+compatibility_date = "2026-12-16"
+workers_dev = true
+
+# Production deployment: one Worker serves the built frontend (static assets)
+# and the /api/* routes on the same origin. Build `frontend/dist` first.
+[assets]
+directory = "./frontend/dist"

@@ -1,4 +1,5 @@
 import { parseReceiptText } from "../../../shared/receipt-parser.js";
+import { parseReceiptRemote } from "../services/api.js";
 
 const rupiah = (amount) =>
   new Intl.NumberFormat("id-ID", {
@@ -118,9 +119,17 @@ const allocateProportionally = (total, weights) => {
 };
 
 export function mountSplitBill(container) {
-  let participants = [];
+  // Contoh awal agar workspace langsung bisa dicoba tanpa input dari nol.
+  let participants = [
+    { id: 1, name: "Budi" },
+    { id: 2, name: "Andi" },
+    { id: 3, name: "Sinta" }
+  ];
 
-  let items = [];
+  let items = [
+    { id: 1, name: "Ayam Geprek", price: 20000, people: [1, 2] },
+    { id: 2, name: "Es Teh", price: 5000, people: [3] }
+  ];
 
   let delivery = 0;
   let service = 0;
@@ -200,7 +209,7 @@ export function mountSplitBill(container) {
   const buildOCRReviewHTML = () => {
     if (!ocrReview) return "";
 
-    const { receipt, draft } = ocrReview;
+    const { receipt, draft, parseSource = "local" } = ocrReview;
     const merchant = receipt.merchant || {};
     const transaction = receipt.transaction || {};
     const summary = receipt.summary || {};
@@ -265,7 +274,11 @@ export function mountSplitBill(container) {
       summaryEntries.length > 0;
 
     return `
-      <section id="ocr-import-review" class="workspace-card ocr-review-card">
+      <section
+        id="ocr-import-review"
+        class="workspace-card ocr-review-card"
+        data-parse-source="${escapeHTML(parseSource)}"
+      >
         <div class="workspace-card-heading">
           <div class="workspace-step">OCR</div>
 
@@ -1310,16 +1323,34 @@ export function mountSplitBill(container) {
     });
   };
 
-  const importOCRText = (text, ocrMeta = {}) => {
+  const importOCRText = async (text, ocrMeta = {}) => {
     const rawText = String(text == null ? "" : text);
+    const safeOcrMeta =
+      ocrMeta && typeof ocrMeta === "object" ? ocrMeta : {};
 
-    const receipt = parseReceiptText(rawText, {
-      ocr: ocrMeta && typeof ocrMeta === "object" ? ocrMeta : {}
-    });
+    let receipt = null;
+    let parseSource = "local";
+
+    if (rawText.trim()) {
+      try {
+        receipt = await parseReceiptRemote(rawText, safeOcrMeta);
+        parseSource = "backend";
+      } catch (error) {
+        console.warn(
+          "Parser struk backend tidak tersedia, memakai parser lokal:",
+          error?.message || error
+        );
+      }
+    }
+
+    if (!receipt) {
+      receipt = parseReceiptText(rawText, { ocr: safeOcrMeta });
+    }
 
     ocrReview = {
       receipt,
       rawText,
+      parseSource,
 
       draft: receipt.items.map((item, index) => ({
         key: `${Date.now()}-${index}`,
@@ -1351,7 +1382,8 @@ export function mountSplitBill(container) {
 
     return {
       count: ocrReview.draft.length,
-      receipt
+      receipt,
+      source: parseSource
     };
   };
 

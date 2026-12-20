@@ -70,3 +70,34 @@ test("OPTIONS preflight allows localhost origin and blocks unknown origin", asyn
   assert.equal(bad.status, 403);
   assert.equal(bad.headers.get("access-control-allow-origin"), null);
 });
+
+test("same-origin requests are allowed without an explicit allowlist entry", async () => {
+  const origin = "https://patungin.example.workers.dev";
+  const response = await worker.fetch(new Request(`${origin}/api/receipt/parse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Origin": origin },
+    body: JSON.stringify({ text: "Kopi Susu 18.000\nSubtotal 18.000\nTotal 18.000" })
+  }), { ALLOWED_ORIGINS: "https://patungin.pages.dev" });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), origin);
+  const body = await response.json();
+  assert.equal(body.receipt.items.length, 1);
+});
+
+test("configured production origin is allowed and other origins are blocked", async () => {
+  const env = { ALLOWED_ORIGINS: "https://patungin.pages.dev, https://patungin.example.com" };
+  const allowed = await worker.fetch(new Request("https://patungin-api.example.workers.dev/api/health", {
+    headers: { Origin: "https://patungin.pages.dev" }
+  }), env);
+
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get("access-control-allow-origin"), "https://patungin.pages.dev");
+
+  const blocked = await worker.fetch(new Request("https://patungin-api.example.workers.dev/api/health", {
+    headers: { Origin: "https://evil.example" }
+  }), env);
+
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers.get("access-control-allow-origin"), null);
+});

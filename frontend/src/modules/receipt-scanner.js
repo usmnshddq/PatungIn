@@ -1047,7 +1047,7 @@ export function mountReceiptScanner(
   $('confirm-photo').onclick = readReceipt;
   $('retry-ocr').onclick = readReceipt;
 
-  $('use-ocr-result').onclick = () => {
+  $('use-ocr-result').onclick = async () => {
     if (!selectedFile) {
       message('Pilih gambar struk terlebih dahulu.', 'error');
       return;
@@ -1060,15 +1060,23 @@ export function mountReceiptScanner(
       return;
     }
 
+    const useButton = $('use-ocr-result');
+    useButton.disabled = true;
+    message('Memproses hasil OCR...');
+
     try {
-      onImageReady(selectedFile, recognizedText, lastOcrMeta || undefined);
+      await onImageReady(selectedFile, recognizedText, lastOcrMeta || undefined);
+      if (disposed) return;
       message(
         'Hasil OCR diteruskan. Periksa dan edit menu di Split Bill.',
         'success'
       );
     } catch (error) {
+      if (disposed) return;
       console.error('OCR transfer error:', error);
       message('Hasil OCR gagal diteruskan. Silakan coba lagi.', 'error');
+    } finally {
+      if (!disposed) useButton.disabled = false;
     }
   };
 

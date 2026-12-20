@@ -37,9 +37,13 @@ jobs:
         working-directory: backend
         run: npm ci
 
-      - name: Validate Worker bundle
+      - name: Validate API Worker bundle
         working-directory: backend
         run: npx wrangler deploy --dry-run --outdir dist
+
+      - name: Validate combined Worker bundle (frontend + API)
+        working-directory: backend
+        run: npx wrangler deploy --config ../wrangler.toml --dry-run --outdir dist-combined
 
       - name: Run unit tests
         run: node --test tests/receipt-parser.test.mjs tests/backend-parse.test.mjs

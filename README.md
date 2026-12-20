@@ -9,19 +9,26 @@ PatungIn adalah aplikasi web untuk menghitung split bill/paturan makan bersama, 
 | Frontend | Vite 8 + JavaScript (vanilla, multi-page: `index.html` & `workspace.html`) | `frontend/` |
 | Backend API | Cloudflare Worker (ES module) + Wrangler | `backend/` |
 | Parser struk | Modul JavaScript murni yang dipakai frontend & Worker | `shared/receipt-parser.js` |
-| OCR | Tesseract.js v7 berjalan di browser | `frontend/src/modules/receipt-scanner.js` |
+| OCR | Tesseract.js v7 berjalan di browser (model diambil dari CDN saat pertama dipakai) | `frontend/src/modules/receipt-scanner.js` |
 | Database / Auth | Tidak digunakan; aplikasi sepenuhnya client-side + API stateless | - |
 
-Tidak ada database, file storage, atau kredensial pihak ketiga. OCR berjalan di browser pengguna dan hanya membutuhkan koneksi internet saat pertama kali memuat model bahasa Tesseract.
+Alur OCR di production:
+
+1. Browser membaca foto struk memakai Tesseract.js.
+2. Saat pengguna menekan "Gunakan Hasil OCR", frontend memanggil `POST /api/receipt/parse` di backend.
+3. Backend memvalidasi request lalu memparsing teks dengan parser yang sama (`shared/receipt-parser.js`).
+4. Jika backend tidak dapat dijangkau, frontend otomatis memakai parser lokal sebagai fallback agar fitur tetap berjalan.
+
+Tidak ada database, file storage, atau kredensial pihak ketiga.
 
 ### Endpoint backend
 
-- `GET /` - informasi aplikasi.
+- `GET /` - informasi aplikasi (hanya saat Worker API dijalankan terpisah; pada deployment gabungan `/` dilayani frontend).
 - `GET /api/health` - health check.
-- `POST /api/receipt/parse` - parsing teks OCR menjadi `{ receipt }` terstruktur (metadata, item, ringkasan, validasi). Body JSON: `{ "text": string, "ocr"?: object }`, maksimal 20.000 karakter teks.
+- `POST /api/receipt/parse` - parsing teks OCR menjadi `{ receipt }` terstruktur (metadata, item, ringkasan, validasi). Body JSON: `{ "text": string, "ocr"?: object }`, maksimal 20.000 karakter teks dan 64 KB body.
 - `OPTIONS *` - preflight CORS untuk origin yang diizinkan.
 
-CORS memakai allowlist. Di production nilai default diatur lewat `backend/wrangler.toml` (`ALLOWED_ORIGINS`), sedangkan untuk development lokal gunakan `backend/.dev.vars` (contoh di `.dev.vars.example`).
+CORS memakai allowlist. Request same-origin selalu diizinkan; origin lain hanya diizinkan jika terdaftar di `ALLOWED_ORIGINS`. Untuk development lokal contohnya ada di `backend/.dev.vars.example`.
 
 ## Menjalankan lokal
 
@@ -38,41 +45,59 @@ npm ci
 npm run dev                      # http://localhost:5173/workspace.html
 ```
 
-Build production frontend:
+Menjalankan build production frontend + backend dalam satu origin lokal:
 
 ```bash
 cd frontend
-npm run build                    # hasil di frontend/dist
+npm run build
+
+# dari root repo, memakai Wrangler yang terpasang di backend
+cd ../backend
+npx wrangler dev --config ../wrangler.toml --port 8787 --ip 127.0.0.1
+# buka http://127.0.0.1:8787/
 ```
 
 ## Environment variables
 
 | Variabel | Lokasi | Wajib | Keterangan |
 | --- | --- | --- | --- |
-| `VITE_API_BASE_URL` | frontend (build-time) | produksi | URL publik backend Worker tanpa trailing slash, misalnya `https://patungin-api.<subdomain>.workers.dev`. Saat dev kosongkan untuk memakai `http://127.0.0.1:8787`. |
-| `ALLOWED_ORIGINS` | backend (Worker var/secret) | produksi | Daftar origin frontend yang dipisahkan koma. Di `wrangler.toml` diisi `https://patungin.pages.dev`; sesuaikan bila nama project Pages berbeda. |
+| `VITE_API_BASE_URL` | frontend (build-time) | tidak | URL publik backend Worker tanpa trailing slash, misalnya `https://patungin-api.<subdomain>.workers.dev`. Kosongkan untuk deployment satu Worker (same-origin) atau saat dev lokal (otomatis memakai `http://127.0.0.1:8787`). |
+| `ALLOWED_ORIGINS` | backend (Worker var/secret) | tidak untuk same-origin | Daftar origin frontend yang dipisahkan koma untuk akses lintas origin (misalnya `https://patungin.pages.dev`). Request same-origin tidak memerlukan ini. |
 
 Jangan pernah commit `.env`, `.env.*` selain `.env.example`, `.dev.vars`, atau token Cloudflare/GitHub.
 
 ## Deployment Cloudflare
 
-Rencana arsitektur:
+### Opsi utama: satu Worker (frontend static assets + API)
+
+Konfigurasi ada di `wrangler.toml` root. Worker `patungin` melayani file statis hasil build frontend dan route `/api/*` dari backend pada origin yang sama, sehingga tidak ada masalah CORS dan cukup satu deployment.
+
+```bash
+# 1. Build frontend (biarkan VITE_API_BASE_URL kosong agar API memakai origin yang sama)
+cd frontend
+npm ci
+npm run build
+
+# 2. Deploy dari root repo
+cd ..
+cd backend
+npx wrangler deploy --config ../wrangler.toml
+```
+
+Login terlebih dahulu dengan `npx wrangler login` (atau set `CLOUDFLARE_API_TOKEN` dan `CLOUDFLARE_ACCOUNT_ID` untuk CI). Untuk deployment preview tanpa akun yang sudah login, Wrangler mendukung `npx wrangler deploy --config ../wrangler.toml --temporary`; akun sementara dan URL klaim harus segera diklaim ke akun Cloudflare permanen dalam 60 menit.
+
+### Opsi alternatif: Pages (frontend) + Worker terpisah (backend)
 
 1. **Frontend - Cloudflare Pages**
-   - Repository GitHub: `usmnshddq/PatungIn`
-   - Production branch: `main`
    - Root directory: `frontend`
    - Build command: `npm ci && npm run build`
    - Output directory: `dist`
-   - Environment variable: `VITE_API_BASE_URL=https://patungin-api.<subdomain>.workers.dev`
-
-2. **Backend - Cloudflare Worker**
+   - Environment variable: `VITE_API_BASE_URL=https://<nama-worker>.<subdomain>.workers.dev`
+2. **Backend - Cloudflare Worker terpisah**
    - Directory: `backend`
    - Deploy: `npx wrangler deploy`
-   - Worker name: `patungin-api`
-   - Var: `ALLOWED_ORIGINS` harus berisi origin Pages production.
-
-3. Hubungkan repository GitHub yang sama ke project Pages dan Worker (Workers Builds), atau deploy Worker via CI/CLI dengan `CLOUDFLARE_API_TOKEN` dan `CLOUDFLARE_ACCOUNT_ID` yang disimpan sebagai secret.
+   - Worker name: `patungin-api` (`backend/wrangler.toml`)
+   - Var `ALLOWED_ORIGINS` harus berisi origin Pages production.
 
 ## Pengujian
 
@@ -80,6 +105,7 @@ Rencana arsitektur:
 node --test tests/receipt-parser.test.mjs tests/backend-parse.test.mjs
 cd frontend && npm run build
 cd ../backend && npx wrangler deploy --dry-run --outdir dist
+cd ../backend && npx wrangler deploy --config ../wrangler.toml --dry-run --outdir dist-combined
 ```
 
 ## Keamanan
@@ -87,5 +113,5 @@ cd ../backend && npx wrangler deploy --dry-run --outdir dist
 - Validasi tipe & ukuran file upload (JPG/PNG/WEBP, maksimal 10 MB) dilakukan di frontend.
 - Endpoint parse memvalidasi `Content-Type`, ukuran body (maks. 64 KB), ukuran teks (maks. 20.000 karakter), dan origin CORS.
 - Respons API memakai `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, dan `Cache-Control: no-store`.
-- Header keamanan statis frontend diatur di `frontend/public/_headers`.
+- Header keamanan statis frontend diatur di `frontend/public/_headers` (nosniff, frame deny, referrer policy, permissions policy, cache immutable untuk aset).
 - Tidak ada secret yang ditanam di source code.

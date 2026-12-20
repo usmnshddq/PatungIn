@@ -83,8 +83,8 @@ const scannerContainer = document.querySelector('#receipt-scanner');
 
 const splitBill = mountSplitBill(workspaceMount);
 
-mountReceiptScanner(scannerContainer, (file, recognizedText, ocrMeta) => {
-  splitBill.importOCRText(recognizedText, ocrMeta);
+mountReceiptScanner(scannerContainer, async (file, recognizedText, ocrMeta) => {
+  await splitBill.importOCRText(recognizedText, ocrMeta);
 });
 
 /* MOBILE MENU */
